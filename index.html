@@ -828,18 +828,19 @@ const au=$('#au'),mBtn=$('#musicBtn'),mLab=$('#musicLabel');
 au.muted=false;au.volume=1;
 const mUI=on=>{mBtn.setAttribute('aria-pressed',on);mLab.textContent=on?'Music on':'Music off'};
 au.addEventListener('play',()=>mUI(true));au.addEventListener('pause',()=>mUI(false));
-let wantMusic=false,userPaused=false,primed=false,fadeT=0;
-const gestures=['pointerdown','touchstart','touchend','mousedown','click','keydown'];
-const fadeIn=()=>{clearInterval(fadeT);au.muted=false;let v=0;au.volume=0;fadeT=setInterval(()=>{v=Math.min(1,v+.08);au.volume=v;if(v>=1)clearInterval(fadeT)},90)};
-/* any real tap/click/key unlocks audio: start it silently inside that gesture, then fade it in once the opening transition is over */
-const prime=()=>{if(primed||userPaused)return;au.muted=true;au.volume=0;const p=au.play();if(p&&p.then)p.then(()=>{primed=true;if(wantMusic)fadeIn()}).catch(()=>{})};
-const onGesture=e=>{if(e&&e.target&&e.target.closest&&e.target.closest('#musicBtn'))return;if(userPaused)return;
-  if(wantMusic){if(au.paused){au.muted=false;au.volume=1;au.play().catch(()=>{})}else if(au.muted||au.volume<1){fadeIn()}}
-  else prime()};
-gestures.forEach(g=>addEventListener(g,onGesture,true));
-const play=()=>{au.muted=false;au.volume=1;const p=au.play();if(p&&p.catch)p.catch(()=>{})};
-const startMusic=()=>{wantMusic=true;if(primed&&!au.paused){fadeIn()}else{play()}};
-mBtn.addEventListener('click',e=>{e.stopPropagation();if(au.paused){userPaused=false;wantMusic=true;play()}else{userPaused=true;au.pause()}});
+let userPaused=false;
+/* same approach as the Save-the-Date original: try at load, then keep retrying on every kind of interaction until the browser lets it play */
+const evs=['pointerdown','touchstart','touchend','touchmove','mousedown','mousemove','click','keydown','wheel','scroll'];
+const tryPlay=()=>{if(userPaused||!au.paused)return;au.muted=false;au.volume=1;const p=au.play();if(p&&p.catch)p.catch(()=>{})};
+const onAny=e=>{if(e&&e.target&&e.target.closest&&e.target.closest('#musicBtn'))return;tryPlay()};
+const disarm=()=>evs.forEach(ev=>removeEventListener(ev,onAny,true));
+evs.forEach(ev=>addEventListener(ev,onAny,{capture:true,passive:true}));
+au.addEventListener('playing',disarm);
+au.addEventListener('canplay',tryPlay);
+const play=()=>{userPaused=false;tryPlay()};
+const startMusic=tryPlay;
+tryPlay();
+mBtn.addEventListener('click',e=>{e.stopPropagation();if(au.paused){userPaused=false;play()}else{userPaused=true;au.pause();disarm()}});
 
 /* ---------- opening sequence ----------
    phases: start → drive (car rolls down the road, parks; copy fades in) → gate (track pans to the palace gate)
@@ -856,8 +857,8 @@ function go(p){
 }
 window.invite={go};
 requestAnimationFrame(()=>requestAnimationFrame(()=>go('drive')));
-const advance=withMusic=>{if(phase==='start'||phase==='drive')go('gate');else if(phase==='gate')go('open')};
-$('#openBtn').addEventListener('click',e=>{e.stopPropagation();go('open')});
+const advance=withMusic=>{if(phase==='start'||phase==='drive')go('gate');else if(phase==='gate'&&(withMusic||!au.paused))go('open')};
+$('#openBtn').addEventListener('click',e=>{e.stopPropagation();tryPlay();go('open')});
 op.addEventListener('click',()=>{if(phase==='drive')advance(true)});
 let wheelLock=0;
 addEventListener('wheel',e=>{if(phase==='done'||e.deltaY<8)return;const n=Date.now();if(n-wheelLock<1400)return;wheelLock=n;advance(false)},{passive:true});
@@ -870,7 +871,7 @@ addEventListener('keydown',e=>{if(phase!=='done'&&['ArrowDown','PageDown',' ','E
 (()=>{let t;const IDLE=12000;
   function next(){
     if(document.hidden)return arm();
-    if(phase==='gate'){go('open');return arm()}
+    if(phase==='gate'){if(!au.paused)go('open');return arm()}
     if(phase!=='done')return arm();
     const secs=[...document.querySelectorAll('#story > section')],vh=innerHeight,mid=vh/2;
     const i=secs.findIndex(x=>{const r=x.getBoundingClientRect();return r.top<=mid&&r.bottom>mid});
